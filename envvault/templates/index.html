@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EnvVault Dashboard</title>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --surface: #1e293b;
+            --surface-hover: #334155;
+            --text: #f8fafc;
+            --text-muted: #94a3b8;
+            --primary: #3b82f6;
+            --danger: #ef4444;
+            --success: #22c55e;
+            --border: #334155;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 20px;
+        }
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+        }
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 20px;
+            margin-bottom: 20px;
+        }
+        h1 { margin: 0; display: flex; align-items: center; gap: 10px; }
+        .env-selector {
+            background: var(--surface);
+            color: var(--text);
+            border: 1px solid var(--border);
+            padding: 8px 12px;
+            border-radius: 6px;
+            font-size: 16px;
+        }
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th, td {
+            text-align: left;
+            padding: 12px;
+            border-bottom: 1px solid var(--border);
+        }
+        th { color: var(--text-muted); font-weight: 500; }
+        td { font-family: monospace; }
+        .value-cell {
+            position: relative;
+        }
+        .value-hidden {
+            filter: blur(5px);
+            user-select: none;
+            transition: filter 0.2s;
+        }
+        .value-cell:hover .value-hidden {
+            filter: blur(0);
+        }
+        input, button {
+            background: var(--bg);
+            color: var(--text);
+            border: 1px solid var(--border);
+            padding: 8px 12px;
+            border-radius: 4px;
+        }
+        button {
+            cursor: pointer;
+            background: var(--surface-hover);
+        }
+        button.primary {
+            background: var(--primary);
+            color: white;
+            border-color: var(--primary);
+        }
+        button.danger {
+            background: transparent;
+            color: var(--danger);
+            border-color: var(--danger);
+        }
+        button.danger:hover {
+            background: var(--danger);
+            color: white;
+        }
+        .add-form {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        .diff-section {
+            margin-top: 40px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🔐 EnvVault Dashboard</h1>
+            <div>
+                Current Env:
+                <select id="env-select" class="env-selector" onchange="switchEnv(this.value)">
+                    {% for env in vault.environments.keys() %}
+                    <option value="{{ env }}" {% if env == vault.current_env %}selected{% endif %}>{{ env }}</option>
+                    {% endfor %}
+                    <option value="_new">+ New Environment</option>
+                </select>
+            </div>
+        </header>
+
+        <div class="card">
+            <h3>Variables in <code>{{ vault.current_env }}</code></h3>
+            <div class="add-form">
+                <input type="text" id="new-key" placeholder="KEY">
+                <input type="text" id="new-val" placeholder="VALUE">
+                <button class="primary" onclick="setVar()">Add Variable</button>
+            </div>
+
+            <table id="vars-table">
+                <thead>
+                    <tr>
+                        <th>KEY</th>
+                        <th>VALUE (hover to reveal)</th>
+                        <th>ACTION</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for key, val in vault.environments[vault.current_env].items() %}
+                    <tr>
+                        <td>{{ key }}</td>
+                        <td class="value-cell"><span class="value-hidden">{{ val }}</span></td>
+                        <td><button class="danger" onclick="deleteVar('{{ key }}')">Delete</button></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="card diff-section">
+            <h3>Environment Diff</h3>
+            <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 15px;">
+                Compare
+                <select id="diff-env1" class="env-selector">
+                    {% for env in vault.environments.keys() %}
+                    <option value="{{ env }}">{{ env }}</option>
+                    {% endfor %}
+                </select>
+                with
+                <select id="diff-env2" class="env-selector">
+                    {% for env in vault.environments.keys() %}
+                    <option value="{{ env }}">{{ env }}</option>
+                    {% endfor %}
+                </select>
+                <button onclick="compareEnvs()">Compare</button>
+            </div>
+            <div id="diff-results"></div>
+        </div>
+    </div>
+
+    <script>
+        async function setVar() {
+            const key = document.getElementById('new-key').value;
+            const val = document.getElementById('new-val').value;
+            if (!key) return;
+            await fetch('/api/set', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({key: key, value: val})
+            });
+            window.location.reload();
+        }
+
+        async function deleteVar(key) {
+            if(!confirm(`Delete ${key}?`)) return;
+            await fetch('/api/delete', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({key: key})
+            });
+            window.location.reload();
+        }
+
+        async function switchEnv(env) {
+            if (env === '_new') {
+                env = prompt("Enter new environment name:");
+                if (!env) {
+                    window.location.reload();
+                    return;
+                }
+            }
+            await fetch('/api/use', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({env: env})
+            });
+            window.location.reload();
+        }
+
+        async function compareEnvs() {
+            const env1 = document.getElementById('diff-env1').value;
+            const env2 = document.getElementById('diff-env2').value;
+            const res = await fetch(`/api/diff?env1=${env1}&env2=${env2}`);
+            const diffs = await res.json();
+            
+            let html = '<table><thead><tr><th>KEY</th><th>' + env1 + '</th><th>' + env2 + '</th></tr></thead><tbody>';
+            for (const [key, vals] of Object.entries(diffs)) {
+                html += `<tr>
+                    <td>${key}</td>
+                    <td class="value-cell"><span class="value-hidden">${vals.env1 || '(missing)'}</span></td>
+                    <td class="value-cell"><span class="value-hidden">${vals.env2 || '(missing)'}</span></td>
+                </tr>`;
+            }
+            html += '</tbody></table>';
+            if(Object.keys(diffs).length === 0) {
+                html = '<p>No differences found.</p>';
+            }
+            document.getElementById('diff-results').innerHTML = html;
+        }
+    </script>
+</body>
+</html>
